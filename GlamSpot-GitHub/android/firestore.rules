@@ -1,0 +1,153 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function self(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    function isApprovedOwner(userId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.role == 'OWNER'
+        && get(/databases/$(database)/documents/users/$(userId)).data.ownerStatus == 'APPROVED';
+    }
+
+    function ownsParlor(parlorId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/parlors/$(parlorId))
+        && get(/databases/$(database)/documents/parlors/$(parlorId)).data.ownerUid == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow read: if self(userId);
+      allow create: if self(userId)
+        && request.resource.data.role == 'CUSTOMER'
+        && request.resource.data.ownerStatus == 'NONE';
+      allow update: if self(userId)
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.ownerStatus == resource.data.ownerStatus;
+      allow delete: if self(userId);
+    }
+
+    match /ownerApplications/{userId} {
+      allow create: if self(userId)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'PENDING';
+      allow read: if self(userId);
+      allow update, delete: if false;
+    }
+
+    match /parlors/{parlorId} {
+      allow read: if resource.data.status == 'APPROVED'
+        || (signedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isApprovedOwner(request.auth.uid)
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.status == 'PENDING';
+      allow update: if isApprovedOwner(request.auth.uid)
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.status == resource.data.status;
+      allow delete: if isApprovedOwner(request.auth.uid)
+        && resource.data.ownerUid == request.auth.uid;
+
+    }
+
+    match /services/{serviceId} {
+      allow read: if signedIn()
+        && (get(/databases/$(database)/documents/parlors/$(resource.data.parlorId)).data.status == 'APPROVED'
+          || ownsParlor(resource.data.parlorId));
+      allow create: if isApprovedOwner(request.auth.uid)
+        && ownsParlor(request.resource.data.parlorId)
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isApprovedOwner(request.auth.uid)
+        && ownsParlor(resource.data.parlorId)
+        && request.resource.data.parlorId == resource.data.parlorId
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow delete: if isApprovedOwner(request.auth.uid) && ownsParlor(resource.data.parlorId);
+    }
+
+    match /appointments/{appointmentId} {
+      allow read: if signedIn()
+        && (resource.data.customerUid == request.auth.uid
+          || resource.data.ownerUid == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.customerUid == request.auth.uid
+        && request.resource.data.status == 'REQUESTED'
+        && request.resource.data.ownerUid is string
+        && get(/databases/$(database)/documents/parlors/$(request.resource.data.parlorId)).data.ownerUid == request.resource.data.ownerUid
+        && get(/databases/$(database)/documents/parlors/$(request.resource.data.parlorId)).data.status == 'APPROVED';
+      allow update: if signedIn()
+        && ((resource.data.customerUid == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+              && request.resource.data.status == 'CANCELLED')
+          || (resource.data.customerUid == request.auth.uid
+              && resource.data.status == 'COMPLETED'
+              && resource.data.hasReview != true
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hasReview'])
+              && request.resource.data.hasReview == true
+              && getAfter(/databases/$(database)/documents/reviews/rev_$(appointmentId)).data.appointmentId == appointmentId
+              && getAfter(/databases/$(database)/documents/reviews/rev_$(appointmentId)).data.customerUid == request.auth.uid)
+          || (resource.data.ownerUid == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+              && request.resource.data.status in ['CONFIRMED', 'REJECTED', 'COMPLETED']));
+      allow delete: if false;
+    }
+
+    match /slotLocks/{slotId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.customerUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/appointments/$(request.resource.data.appointmentId)).data.customerUid == request.auth.uid
+        && get(/databases/$(database)/documents/parlors/$(request.resource.data.parlorId)).data.ownerUid == request.resource.data.ownerUid
+        && get(/databases/$(database)/documents/parlors/$(request.resource.data.parlorId)).data.status == 'APPROVED';
+      allow delete: if signedIn()
+        && (resource.data.customerUid == request.auth.uid
+          || resource.data.ownerUid == request.auth.uid);
+      allow update: if false;
+    }
+
+    match /blockedSlots/{blockedSlotId} {
+      allow read: if signedIn();
+      allow create, update: if isApprovedOwner(request.auth.uid)
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow delete: if isApprovedOwner(request.auth.uid)
+        && resource.data.ownerUid == request.auth.uid;
+    }
+
+    match /reviews/{reviewId} {
+      allow read: if true;
+      allow create: if signedIn()
+        && reviewId == 'rev_' + request.resource.data.appointmentId
+        && request.resource.data.customerUid == request.auth.uid
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5
+        && get(/databases/$(database)/documents/appointments/$(request.resource.data.appointmentId)).data.customerUid == request.auth.uid
+        && get(/databases/$(database)/documents/appointments/$(request.resource.data.appointmentId)).data.status == 'COMPLETED'
+        && get(/databases/$(database)/documents/appointments/$(request.resource.data.appointmentId)).data.hasReview != true;
+      allow update, delete: if false;
+    }
+
+    match /loyaltyAccounts/{userId} {
+      allow read: if self(userId);
+      allow write: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow update: if signedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']);
+      allow create, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+

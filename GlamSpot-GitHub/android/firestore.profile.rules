@@ -1,0 +1,38 @@
+// Profile-only prototype: users/{uid}, private, verified email only.
+// Required: displayName (2-100 chars), phoneNumber (international format),
+// role (CUSTOMER), ownerStatus (NONE), createdAt (epoch milliseconds).
+// Clients cannot update or delete profiles, assign roles, or access other collections.
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+    function verifiedSelf(uid) {
+      return isOwner(uid) && request.auth.token.email_verified == true;
+    }
+    function isValidUser(data) {
+      let fields = ['displayName','phoneNumber','role','ownerStatus','createdAt'];
+      return data.keys().hasOnly(fields) && data.keys().hasAll(fields)
+        && data.displayName is string
+        && data.displayName.size() >= 2 && data.displayName.size() <= 100
+        && data.phoneNumber is string
+        && data.phoneNumber.size() <= 16
+        && data.phoneNumber.matches('^[+][1-9][0-9]{7,14}$')
+        && data.role == 'CUSTOMER' && data.ownerStatus == 'NONE'
+        && data.createdAt is int
+        && data.createdAt > request.time.toMillis() - 86400000
+        && data.createdAt <= request.time.toMillis() + 300000;
+    }
+    match /users/{uid} {
+      allow get: if verifiedSelf(uid);
+      allow create: if verifiedSelf(uid) && isValidUser(request.resource.data);
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
