@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fff7f7">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>GlamSpot | Beauty salons & bookings</title>
+  <meta name="description" content="Explore GlamSpot's demo beauty salons and practice booking a service.">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./assets/icon-180.png">
+  <link rel="icon" href="./assets/icon-192.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="top">
+    <button class="brand" data-nav="explore" aria-label="GlamSpot home"><img src="./assets/icon-192.png" alt=""><span>Glam<span>Spot</span></span></button>
+    <button class="account" data-nav="account" id="account-link">Sign in</button>
+  </header>
+  <main id="app" tabindex="-1"><p>Loading GlamSpot…</p></main>
+  <nav class="bottom" aria-label="Main navigation">
+    <button data-nav="explore" class="active"><span aria-hidden="true">⌂</span>Explore</button>
+    <button data-nav="bookings"><span aria-hidden="true">▦</span>Bookings</button>
+    <button data-nav="saved"><span aria-hidden="true">♡</span>Saved</button>
+    <button data-nav="partner"><span aria-hidden="true">▣</span>Salon test</button>
+    <button data-nav="account"><span aria-hidden="true">◎</span>Account</button>
+  </nav>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+  <noscript>GlamSpot needs JavaScript to run.</noscript>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
