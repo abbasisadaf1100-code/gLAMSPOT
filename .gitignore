@@ -1,0 +1,14 @@
+**/.gradle/
+**/.idea/
+**/.kotlin/
+**/build/
+**/cli-gradle-cache/
+**/local.properties
+**/google-services.json
+**/.env
+**/*.jks
+**/*.keystore
+**/*.apk
+**/*.aab
+**/release.properties
+**/service-account*.json
