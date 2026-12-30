@@ -1,4 +1,5 @@
 import {firebaseConfig} from "./config.js";
+import {loadAppointments} from "./live.js";
 const sdk="https://www.gstatic.com/firebasejs/13.5.1/";
 const expectedProject="glamspot-b6857";
 export async function initializeAuth(onChange){
@@ -13,6 +14,12 @@ export async function initializeAuth(onChange){
   const auth=api.getAuth(initializeApp(config));
   api.onAuthStateChanged(auth,onChange);
   return {
+    async loadAppointments(role){
+      const user=auth.currentUser;
+      if(!user?.emailVerified)throw Error("A verified account is required.");
+      const firestore=await import(sdk+"firebase-firestore.js");
+      return loadAppointments(firestore,firestore.getFirestore(auth.app),user,role);
+    },
     async signIn(email,password){return api.signInWithEmailAndPassword(auth,email,password);},
     async register(email,password){
       const {user}=await api.createUserWithEmailAndPassword(auth,email,password);

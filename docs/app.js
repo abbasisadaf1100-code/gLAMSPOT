@@ -1,11 +1,14 @@
 import {demoWhatsApp} from "./config.js";
 import {initializeAuth,authError} from "./auth.js";
+import {liveError} from "./live.js";
 import {newState,visibleSalons,dateChoices,slots,isSlotAvailable,requestBooking,decideBooking,rateBooking,submitSalon,decideSalon,toggleSaved,money} from "./model.js";
 const app=document.querySelector("#app"),toast=document.querySelector("#toast");
 const safe=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const allowedPhoto=x=>["salon","spa","bridal","nails"].includes(x)?x:"salon";
 let user=null,auth=null,authReady=false,authIssue="",authMode="signin",authMessage="",authBusy=false;
 let page="explore",city="All cities",query="",partnerTab="inbox",detail=null,timer;
+const emptyLive=()=>({customer:{phase:"idle",rows:[]},owner:{phase:"idle",rows:[]}});
+let liveViews=emptyLive(),liveGeneration=0;
 let key="glamspot_practice_guest_v1",state=load(key);
 function load(storageKey){try{const value=JSON.parse(localStorage.getItem(storageKey)||"null");if(value&&Array.isArray(value.bookings)&&Array.isArray(value.salons)&&Array.isArray(value.saved))return value;}catch{}return newState();}
 function persist(next){try{localStorage.setItem(key,JSON.stringify(next));state=next;}catch{throw Error("Could not save this practice record. Check browser storage settings.");}}
@@ -52,7 +55,29 @@ function bookingCard(b,owner=false){
   if(!owner&&b.status==="COMPLETED"&&!b.rating)actions='<div><p class="small">Rate your practice appointment</p><div class="actions rating">'+[1,2,3,4,5].map(n=>'<button class="secondary" data-action="rate" data-id="'+safe(b.id)+'" data-rating="'+n+'" aria-label="Rate '+n+' out of 5">'+n+'★</button>').join("")+'</div></div>';
   return '<article class="panel"><div class="booking"><div><span class="category">Demo appointment</span><h3>'+safe(b.salonName)+'</h3><p>'+safe(b.service)+' · '+money(b.price)+'</p><p>'+safe(b.date)+' · '+safe(b.slot)+'</p></div>'+status(b.status)+'</div>'+(b.rating?'<p class="small">Practice rating: '+b.rating+'/5</p>':'')+'<div class="actions">'+actions+'</div></article>';
 }
-function bookingsPage(){return '<h1>My bookings</h1>'+demoNote+'<p>Practice appointments are saved only in this browser for '+(user?.emailVerified?'your signed-in account.':'the guest session.')+'</p>'+(state.bookings.length?state.bookings.map(b=>bookingCard(b)).join(""):empty("No appointments yet","Choose a demo salon to test booking.",'<button class="primary" data-nav="explore">Explore salons</button>'))+'<button class="secondary full" data-nav="partner">Open salon test desk</button>';}
+function livePanel(role){
+  const view=liveViews[role];
+  const title=role==="owner"?"Live salon appointments":"Live appointments from Android";
+  const description="Shows up to 50 appointments assigned to your account from Firebase. Read-only for now.";
+  if(!user?.emailVerified)return '<section class="panel"><h2>'+title+'</h2><p>Sign in and verify your email to see live appointments.</p><button class="secondary" data-nav="account">Sign in</button></section>';
+  const rows=view.rows.map(b=>'<article class="panel"><div class="booking"><div><span class="category">Live appointment</span><h3>'+safe(b.salonName)+'</h3><p>'+safe(b.service)+(b.price===null?"":" · "+money(b.price))+'</p><p>'+safe(b.date)+' · '+safe(b.slot)+'</p></div>'+status(b.status)+'</div></article>').join("");
+  return '<section class="panel"><h2>'+title+'</h2><p>'+description+'</p><button class="secondary" data-action="live-refresh" data-id="'+role+'" '+(view.phase==="loading"?"disabled":"")+'>'+(view.phase==="loading"?"Loading…":"Refresh live bookings")+'</button>'+(view.phase==="error"?'<p role="alert">'+safe(view.message)+'</p>':view.phase==="ready"?(rows||'<p>No live appointments found for this account.</p>'):'')+'</section>';
+}
+async function refreshLive(role){
+  if(!["customer","owner"].includes(role)||!auth||!user?.emailVerified||liveViews[role].phase==="loading")return;
+  const generation=liveGeneration,uid=user.uid;
+  liveViews[role]={phase:"loading",rows:[]};render();
+  try{
+    const rows=await auth.loadAppointments(role);
+    if(generation!==liveGeneration||user?.uid!==uid)return;
+    liveViews[role]={phase:"ready",rows};
+  }catch(error){
+    if(generation!==liveGeneration||user?.uid!==uid)return;
+    liveViews[role]={phase:"error",rows:[],message:liveError(error)};
+  }
+  if(page==="bookings"||page==="partner")render();
+}
+function bookingsPage(){return '<h1>My bookings</h1>'+livePanel("customer")+demoNote+'<h2>Practice bookings</h2><p>Practice appointments are saved only in this browser for '+(user?.emailVerified?'your signed-in account.':'the guest session.')+'</p>'+(state.bookings.length?state.bookings.map(b=>bookingCard(b)).join(""):empty("No appointments yet","Choose a demo salon to test booking.",'<button class="primary" data-nav="explore">Explore salons</button>'))+'<button class="secondary full" data-nav="partner">Open salon test desk</button>';}
 function savedPage(){const saved=visibleSalons(state).filter(s=>state.saved.includes(s.id));return '<h1>Saved salons</h1>'+demoNote+(saved.length?'<div class="grid">'+saved.map(salonCard).join("")+'</div>':empty("No saved salons","Tap the heart on a salon to save it.",'<button class="primary" data-nav="explore">Explore salons</button>'));}
 function partnerPage(){
   const tabs='<div class="chips"><button class="chip '+(partnerTab==="inbox"?"selected":"")+'" data-action="partner-tab" data-id="inbox">Salon test desk</button><button class="chip '+(partnerTab==="registration"?"selected":"")+'" data-action="partner-tab" data-id="registration">New salon test</button></div>';
@@ -60,7 +85,7 @@ function partnerPage(){
   if(partnerTab==="inbox")body='<p>Simulate the salon owner receiving, accepting, rejecting and completing a customer appointment. No real partner privileges are granted.</p>'+(state.bookings.length?state.bookings.map(b=>bookingCard(b,true)).join(""):empty("No booking requests","Create a customer demo booking first.",'<button class="primary" data-nav="explore">Explore salons</button>'));
   else body='<div class="panel"><h3>Register a fictional salon</h3><form id="salon-form" class="stack"><div class="field"><label for="salon-name">Fictional salon name</label><input id="salon-name" name="name" required minlength="2" maxlength="60"></div><div class="field"><label for="salon-city">Sample city</label><input id="salon-city" name="city" value="Hyderabad" required minlength="2" maxlength="40"></div><div class="field"><label for="salon-service">Sample service</label><input id="salon-service" name="service" required minlength="2" maxlength="60"></div><div class="field"><label for="salon-price">Sample price (PKR)</label><input id="salon-price" name="price" type="number" min="1" max="100000" required></div><button class="primary full">Submit test salon</button></form></div><h2>Simulated approval desk</h2>'+
   state.salons.map(s=>'<article class="panel"><div class="booking"><div><h3>'+safe(s.name)+' (Test)</h3><p>'+safe(s.city)+' · '+safe(s.services[0].title)+'</p></div>'+status(s.status)+'</div><div class="actions">'+(s.status==="PENDING"?'<button class="primary" data-action="salon-decision" data-id="'+safe(s.id)+'" data-next="APPROVED">Simulate approval</button><button class="danger" data-action="salon-decision" data-id="'+safe(s.id)+'" data-next="REJECTED">Reject</button>':s.status==="APPROVED"?'<button class="primary" data-action="open" data-id="'+safe(s.id)+'">Book demo salon</button>':'')+'</div></article>').join("");
-  return '<h1>Salon test area</h1>'+demoNote+tabs+body;
+  return '<h1>Salon test area</h1>'+livePanel("owner")+demoNote+tabs+body;
 }
 function accountPage(){
   const install='<div class="install"><h3>Install on iPhone</h3><p>Open the hosted app in Safari, tap Share, then Add to Home Screen. Open as Web App if available.</p><p class="small">Your browser or password manager can remember sign-in credentials; GlamSpot does not save passwords in its practice data.</p></div>';
@@ -79,7 +104,7 @@ function render(){
   app.innerHTML=({explore,detail:detailPage,bookings:bookingsPage,saved:savedPage,partner:partnerPage,account:accountPage}[page]||explore)();
 }
 async function authAction(fn,success){if(!auth||authBusy)return;authBusy=true;authMessage="Working…";render();try{await fn();authMessage=success||"";}catch(e){authMessage=authError(e);}finally{authBusy=false;render();}}
-function accountChanged(next){user=next;const nextKey=next?.emailVerified?"glamspot_practice_uid_"+next.uid+"_v1":"glamspot_practice_guest_v1";if(nextKey!==key){key=nextKey;state=load(key);detail=null;if(page==="detail")page="explore";}render();}
+function accountChanged(next){liveViews=emptyLive();liveGeneration++;user=next;const nextKey=next?.emailVerified?"glamspot_practice_uid_"+next.uid+"_v1":"glamspot_practice_guest_v1";if(nextKey!==key){key=nextKey;state=load(key);detail=null;if(page==="detail")page="explore";}render();}
 function locate(){
   if(!navigator.geolocation){notify("Location unavailable. Select a city manually.");return;}
   notify("Checking approximate city…");
@@ -96,6 +121,7 @@ document.addEventListener("click",event=>{
   if(b.dataset.nav){go(b.dataset.nav);return;}
   const {action,id,next,rating}=b.dataset;
   switch(action){
+    case "live-refresh":refreshLive(id);break;
     case "open":openSalon(id);break;
     case "save":change(()=>toggleSaved(state,id));break;
     case "location":locate();break;
