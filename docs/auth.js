@@ -1,6 +1,6 @@
 import {firebaseConfig} from "./config.js";
 import {loadAppointments} from "./live.js";
-import {getPartnerStatus,submitPartnerApplication,getApprovedSalons,getApprovedServices} from "./marketplace.js";
+import {getPartnerStatus,submitPartnerApplication,getApprovedSalons,getApprovedServices,getPartnerMedia,savePartnerMedia,getApprovedMedia} from "./marketplace.js";
 const sdk="https://www.gstatic.com/firebasejs/13.5.1/";
 const expectedProject="glamspot-b6857";
 export async function initializeAuth(onChange){
@@ -25,6 +25,9 @@ export async function initializeAuth(onChange){
     applyPartner:(data)=>market(submitPartnerApplication,data),
     approvedSalons:()=>market(getApprovedSalons),
     approvedServices:(id)=>market(getApprovedServices,id),
+    partnerMedia:()=>market(getPartnerMedia),
+    savePhotos:(photos)=>market(savePartnerMedia,photos),
+    approvedMedia:(id)=>market(getApprovedMedia,id),
     async loadAppointments(role){
       const user=auth.currentUser;
       if(!user?.emailVerified)throw Error("A verified account is required.");

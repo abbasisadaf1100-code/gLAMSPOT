@@ -2,6 +2,7 @@ import {demoWhatsApp} from "./config.js";
 import {initializeAuth,authError} from "./auth.js";
 import {liveError} from "./live.js";
 import {partnerError} from "./marketplace.js";
+import {photoSlots,isImage,compressPhoto} from "./media.js";
 import {newState,visibleSalons,dateChoices,slots,isSlotAvailable,requestBooking,decideBooking,rateBooking,submitSalon,decideSalon,toggleSaved,money} from "./model.js";
 const app=document.querySelector("#app"),toast=document.querySelector("#toast");
 const safe=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
@@ -10,7 +11,7 @@ let user=null,auth=null,authReady=false,authIssue="",authMode="signin",authMessa
 let page="explore",city="All cities",query="",partnerTab="inbox",detail=null,timer;
 const emptyLive=()=>({customer:{phase:"idle",rows:[]},owner:{phase:"idle",rows:[]}});
 let liveViews=emptyLive(),liveGeneration=0;
-const freshMarket=()=>({catalog:null,partner:null,services:{},selected:"",busy:false,message:"",error:"",draft:{}});
+const freshMarket=()=>({catalog:null,partner:null,services:{},publicPhotos:{},selected:"",busy:false,photoBusy:false,images:{},imagesLoaded:false,message:"",error:"",draft:{}});
 let market=freshMarket();
 let key="glamspot_practice_guest_v1",state=load(key);
 function load(storageKey){try{const value=JSON.parse(localStorage.getItem(storageKey)||"null");if(value&&Array.isArray(value.bookings)&&Array.isArray(value.salons)&&Array.isArray(value.saved))return value;}catch{}return newState();}
@@ -88,12 +89,37 @@ function marketFeedback(){
 function marketGate(title){
   return '<h1>'+title+'</h1><div class="panel"><p>Sign in and verify your email to continue.</p><button class="primary" data-nav="account">Sign in</button></div>';
 }
+const photoName=slot=>slot==="logo"?"Salon logo":"Salon photo "+slot.slice(-1);
+function photoEditor(){
+  const disabled=market.busy||market.photoBusy?"disabled":"";
+  return '<section class="photo-editor"><h3>Logo &amp; salon photos (optional)</h3><p class="small">Add one logo and up to three pictures you have permission to publish. JPG, PNG or WebP, up to 8 MB each. We compress images before upload; they stay private until reviewed.</p><div class="photo-grid">'+photoSlots.map(slot=>'<div class="photo-cell"><label for="media-'+slot+'">'+photoName(slot)+'</label>'+(isImage(market.images[slot])?'<img src="'+safe(market.images[slot])+'" alt="'+photoName(slot)+' preview">':'<div class="photo-placeholder">No image selected</div>')+'<input id="media-'+slot+'" data-photo="'+slot+'" type="file" accept="image/jpeg,image/png,image/webp" '+disabled+'>'+(market.images[slot]?'<button type="button" class="quiet" data-action="remove-photo" data-id="'+slot+'" '+disabled+'>Remove</button>':'')+'</div>').join("")+'</div>'+(market.photoBusy?'<p role="status">Compressing picture…</p>':'')+'</section>';
+}
+function gallery(id){
+  const photos=market.publicPhotos[id]||{};
+  const logo=isImage(photos.logo)?'<img class="public-logo" src="'+safe(photos.logo)+'" alt="Approved salon logo">':'<img class="public-logo" src="./assets/icon-192.png" alt="Default GlamSpot logo">';
+  const pictures=photoSlots.filter(slot=>slot!=="logo"&&isImage(photos[slot])).map(slot=>'<img loading="lazy" src="'+safe(photos[slot])+'" alt="'+photoName(slot)+'">').join("");
+  return logo+(pictures?'<div class="public-gallery">'+pictures+'</div>':'<p class="small">No approved salon photos yet.</p>');
+}
+function preservePartnerDraft(){
+  const form=document.querySelector("#partner-application");
+  if(form)market.draft=Object.fromEntries(new FormData(form));
+}
+async function selectPhoto(input){
+  const slot=input.dataset.photo,file=input.files?.[0];
+  if(!file||!photoSlots.includes(slot)||market.busy||market.photoBusy)return;
+  const generation=liveGeneration;preservePartnerDraft();market.photoBusy=true;market.error="";render();
+  try{
+    const data=await compressPhoto(file,slot);
+    if(generation===liveGeneration)market.images[slot]=data;
+  }catch(error){if(generation===liveGeneration)market.error=error.message||"Picture could not be opened.";}
+  finally{if(generation===liveGeneration){market.photoBusy=false;if(page==="live-partner")render();}}
+}
 function realPage(){
   if(!user?.emailVerified)return marketGate("Real salons");
   const selected=market.catalog?.find(s=>s.id===market.selected);
   const button='<button class="secondary" data-action="market-catalog" '+(market.busy?"disabled":"")+'>Refresh approved salons</button>';
   const list=market.catalog===null?'<p>Load approved listings from Firebase.</p>':!market.catalog.length?'<p>No approved salons have been published yet.</p>':market.catalog.map(s=>'<article class="panel"><h3>'+safe(s.name)+'</h3><p>'+safe(s.city)+(s.address?" · "+safe(s.address):"")+'</p><p>'+safe(s.category)+'</p><button class="primary" data-action="market-services" data-id="'+safe(s.id)+'" '+(market.busy?"disabled":"")+'>View services</button></article>').join("");
-  const details=selected?'<section class="panel"><h2>'+safe(selected.name)+'</h2>'+((market.services[selected.id]||[]).map(s=>'<div class="service"><span><strong>'+safe(s.title)+'</strong><span class="small">'+safe(s.duration||"")+' min</span></span><strong>'+money(s.price)+'</strong></div>').join("")||'<p>No published services found.</p>')+(/^\+[1-9]\d{7,14}$/.test(selected.phone)?'<a class="secondary" href="https://wa.me/'+selected.phone.slice(1)+'" target="_blank" rel="noopener noreferrer">WhatsApp salon</a>':'')+'<p class="small">Live appointment creation is not yet enabled. Demo booking remains available.</p></section>':"";
+  const details=selected?'<section class="panel"><h2>'+safe(selected.name)+'</h2>'+gallery(selected.id)+((market.services[selected.id]||[]).map(s=>'<div class="service"><span><strong>'+safe(s.title)+'</strong><span class="small">'+safe(s.duration||"")+' min</span></span><strong>'+money(s.price)+'</strong></div>').join("")||'<p>No published services found.</p>')+(/^\+[1-9]\d{7,14}$/.test(selected.phone)?'<a class="secondary" href="https://wa.me/'+selected.phone.slice(1)+'" target="_blank" rel="noopener noreferrer">WhatsApp salon</a>':'')+'<p class="small">Live appointment creation is not yet enabled. Demo booking remains available.</p></section>':"";
   return '<h1>Real salons</h1><p>Administratively approved businesses, separate from demo salons.</p><div class="actions">'+button+'<button class="secondary" data-nav="live-partner">Register salon</button></div>'+marketFeedback()+details+list;
 }
 function livePartnerPage(){
@@ -102,26 +128,26 @@ function livePartnerPage(){
   const statusButton='<button class="secondary" data-action="market-partner" '+(market.busy?"disabled":"")+'>Check application status</button>';
   let body='<p>Check your account before submitting a real application.</p>';
   if(a?.approved)body='<div class="notice">Your owner account has been approved. The administrator will publish your curated salon listing.</div>';
-  else if(a?.application)body='<div class="notice"><strong>'+safe(statusLabel(a.application.status))+'</strong><br>'+safe(a.application.salonName||"Salon partner application")+'</div><p>Approval is managed by the administrator. No real privileges are granted automatically.</p>';
-  else if(a)body='<form id="partner-application" class="stack"><div class="field"><label for="p-name">Your name</label><input id="p-name" name="displayName" value="'+safe(p?.displayName||d.displayName||"")+'" '+(p?"readonly":"")+' required minlength="2" maxlength="100"></div><div class="field"><label for="p-phone">Private contact number (+92...)</label><input id="p-phone" name="phoneNumber" type="tel" value="'+safe(p?.phoneNumber||d.phoneNumber||"")+'" '+(p?"readonly":"")+' required maxlength="16"></div><div class="field"><label for="p-salon">Salon name</label><input id="p-salon" name="salonName" value="'+safe(d.salonName||"")+'" required minlength="2" maxlength="100"></div><div class="field"><label for="p-city">City</label><input id="p-city" name="city" value="'+safe(d.city||"")+'" required minlength="2" maxlength="60"></div><div class="field"><label for="p-service">Primary service</label><input id="p-service" name="serviceName" value="'+safe(d.serviceName||"")+'" required minlength="2" maxlength="100"></div><div class="field"><label for="p-price">Starting price (PKR)</label><input id="p-price" name="price" type="number" min="1" max="100000" value="'+safe(d.price||"")+'" required></div><p class="small">Your contact and application are private to your account and the administrator. Your application will not automatically be published.</p><button class="primary full" '+(market.busy?"disabled":"")+'>Submit real salon application</button></form>';
+  else if(a?.application)body='<div class="notice"><strong>'+safe(statusLabel(a.application.status))+'</strong><br>'+safe(a.application.salonName||"Salon partner application")+'</div><p>Approval is managed by the administrator. No real privileges are granted automatically.</p>'+(a.application.status==="PENDING"?(!market.imagesLoaded?'<button class="secondary" data-action="load-photos" '+(market.busy?"disabled":"")+'>Manage salon photos</button>':photoEditor()+'<button class="primary" data-action="save-photos" '+((market.busy||market.photoBusy)?"disabled":"")+'>Save salon photos</button>'):'');
+  else if(a)body='<form id="partner-application" class="stack"><div class="field"><label for="p-name">Your name</label><input id="p-name" name="displayName" value="'+safe(p?.displayName||d.displayName||"")+'" '+(p?"readonly":"")+' required minlength="2" maxlength="100"></div><div class="field"><label for="p-phone">Private contact number (+92...)</label><input id="p-phone" name="phoneNumber" type="tel" value="'+safe(p?.phoneNumber||d.phoneNumber||"")+'" '+(p?"readonly":"")+' required maxlength="16"></div><div class="field"><label for="p-salon">Salon name</label><input id="p-salon" name="salonName" value="'+safe(d.salonName||"")+'" required minlength="2" maxlength="100"></div><div class="field"><label for="p-city">City</label><input id="p-city" name="city" value="'+safe(d.city||"")+'" required minlength="2" maxlength="60"></div><div class="field"><label for="p-service">Primary service</label><input id="p-service" name="serviceName" value="'+safe(d.serviceName||"")+'" required minlength="2" maxlength="100"></div><div class="field"><label for="p-price">Starting price (PKR)</label><input id="p-price" name="price" type="number" min="1" max="100000" value="'+safe(d.price||"")+'" required></div><p class="small">Your contact and application are private to your account and the administrator. Your application will not automatically be published.</p>'+photoEditor()+'<button class="primary full" '+((market.busy||market.photoBusy)?"disabled":"")+'>Submit real salon application</button></form>';
   return '<button class="back" data-nav="explore">‹ Back to explore</button><h1>Register your salon</h1><section class="panel"><p>Apply to become an approved GlamSpot salon owner.</p>'+statusButton+marketFeedback()+body+'</section>';
 }
 async function marketAction(operation,...args){
-  if(!auth||!user?.emailVerified||market.busy)return;
+  if(!auth||!user?.emailVerified||market.busy||market.photoBusy)return;
   const generation=liveGeneration,uid=user.uid;
   if(operation==="applyPartner")market.draft=args[0];market.busy=true;market.error="";market.message="Working…";render();
   try{
     const result=await auth[operation](...args);
     if(generation!==liveGeneration||user?.uid!==uid)return;
-    if(operation==="approvedSalons"){market.catalog=result;market.selected="";market.services={};}
-    if(operation==="approvedServices"){market.selected=args[0];market.services[args[0]]=result;}
-    if(operation==="partnerStatus")market.partner=result;
+    if(operation==="approvedSalons"){market.catalog=result;market.selected="";market.services={};market.publicPhotos={};}
+    if(operation==="approvedServices"){market.selected=args[0];market.services[args[0]]=result;try{const photos=await auth.approvedMedia(args[0]);if(generation===liveGeneration&&user?.uid===uid)market.publicPhotos[args[0]]=photos;}catch(error){if(generation===liveGeneration&&user?.uid===uid)market.error=partnerError(error);}if(generation!==liveGeneration||user?.uid!==uid)return;}
+    if(operation==="partnerStatus"){market.partner=result;market.imagesLoaded=false;market.images={};} if(operation==="partnerMedia"){market.images=result;market.imagesLoaded=true;} if(operation==="savePhotos")market.message="Photos saved privately for review.";
     if(operation==="applyPartner"){
       const partner=await auth.partnerStatus();
       if(generation!==liveGeneration||user?.uid!==uid)return;
-      market.partner=partner;market.draft={};
+      market.partner=partner;market.draft={};market.imagesLoaded=false;market.images={};
       market.message=result.created?"Salon application submitted for administrator review.":"An application already exists.";
-    }else market.message="";
+    }else if(operation!=="savePhotos")market.message="";
   }catch(error){if(generation===liveGeneration&&user?.uid===uid){market.error=partnerError(error);market.message="";}}
   finally{if(generation===liveGeneration&&user?.uid===uid){market.busy=false;if(["real","live-partner"].includes(page))render();}}
 }
@@ -170,6 +196,9 @@ document.addEventListener("click",event=>{
     case "market-catalog":marketAction("approvedSalons");break;
     case "market-services":marketAction("approvedServices",id);break;
     case "market-partner":marketAction("partnerStatus");break;
+    case "load-photos":marketAction("partnerMedia");break;
+    case "save-photos":marketAction("savePhotos",{...market.images});break;
+    case "remove-photo":if(photoSlots.includes(id)&&!market.busy&&!market.photoBusy){preservePartnerDraft();delete market.images[id];render();}break;
     case "live-refresh":refreshLive(id);break;
     case "open":openSalon(id);break;
     case "save":change(()=>toggleSaved(state,id));break;
@@ -193,9 +222,9 @@ document.addEventListener("click",event=>{
   }
 });
 document.addEventListener("input",e=>{if(e.target.id==="search"){query=e.target.value;document.querySelector("#results").innerHTML=searchResults();document.querySelector("#count").textContent=visibleResults().length+" demo listings";}});
-document.addEventListener("change",e=>{if(e.target.id==="city"){city=e.target.value;render();}});
+document.addEventListener("change",e=>{if(e.target.dataset?.photo){selectPhoto(e.target);return;}if(e.target.id==="city"){city=e.target.value;render();}});
 document.addEventListener("submit",e=>{
-  if(e.target.id==="partner-application"){e.preventDefault();marketAction("applyPartner",Object.fromEntries(new FormData(e.target)));}
+  if(e.target.id==="partner-application"){e.preventDefault();marketAction("applyPartner",{...Object.fromEntries(new FormData(e.target)),photos:{...market.images}});}
   if(e.target.id==="salon-form"){e.preventDefault();const v=Object.fromEntries(new FormData(e.target));change(()=>submitSalon(state,v),"Practice salon submitted for approval.");}
   if(e.target.id==="auth-form"){e.preventDefault();const data=new FormData(e.target),email=String(data.get("email")).trim(),password=String(data.get("password")||"");
     if(authMode==="reset")authAction(()=>auth.reset(email),"If the account exists, password reset instructions have been requested.");
