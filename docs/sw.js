@@ -1,5 +1,5 @@
-const CACHE="glamspot-shell-v3";
-const ASSETS=["./","./index.html","./style.css","./app.js","./model.js","./config.js","./auth.js","./live.js","./manifest.webmanifest","./assets/icon-180.png","./assets/icon-192.png","./assets/icon-512.png","./assets/salon.jpg","./assets/bridal.jpg","./assets/spa.jpg","./assets/nails.jpg"];
+const CACHE="glamspot-shell-v4";
+const ASSETS=["./","./index.html","./style.css","./app.js","./model.js","./config.js","./auth.js","./live.js","./marketplace.js","./manifest.webmanifest","./assets/icon-180.png","./assets/icon-192.png","./assets/icon-512.png","./assets/salon.jpg","./assets/bridal.jpg","./assets/spa.jpg","./assets/nails.jpg"];
 self.addEventListener("install",event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS))));
 self.addEventListener("activate",event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith("glamspot-shell-")&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener("fetch",event=>{

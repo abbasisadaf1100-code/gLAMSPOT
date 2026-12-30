@@ -1,5 +1,6 @@
 import {firebaseConfig} from "./config.js";
 import {loadAppointments} from "./live.js";
+import {getPartnerStatus,submitPartnerApplication,getApprovedSalons,getApprovedServices} from "./marketplace.js";
 const sdk="https://www.gstatic.com/firebasejs/13.5.1/";
 const expectedProject="glamspot-b6857";
 export async function initializeAuth(onChange){
@@ -13,7 +14,17 @@ export async function initializeAuth(onChange){
   const [{initializeApp},api]=await Promise.all([import(sdk+"firebase-app.js"),import(sdk+"firebase-auth.js")]);
   const auth=api.getAuth(initializeApp(config));
   api.onAuthStateChanged(auth,onChange);
+  async function market(operation,...args){
+    const user=auth.currentUser;
+    if(!user?.emailVerified)throw Error("A verified account is required.");
+    const firestore=await import(sdk+"firebase-firestore.js");
+    return operation(firestore,firestore.getFirestore(auth.app),user,...args);
+  }
   return {
+    partnerStatus:()=>market(getPartnerStatus),
+    applyPartner:(data)=>market(submitPartnerApplication,data),
+    approvedSalons:()=>market(getApprovedSalons),
+    approvedServices:(id)=>market(getApprovedServices,id),
     async loadAppointments(role){
       const user=auth.currentUser;
       if(!user?.emailVerified)throw Error("A verified account is required.");

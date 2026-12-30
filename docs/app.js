@@ -1,6 +1,7 @@
 import {demoWhatsApp} from "./config.js";
 import {initializeAuth,authError} from "./auth.js";
 import {liveError} from "./live.js";
+import {partnerError} from "./marketplace.js";
 import {newState,visibleSalons,dateChoices,slots,isSlotAvailable,requestBooking,decideBooking,rateBooking,submitSalon,decideSalon,toggleSaved,money} from "./model.js";
 const app=document.querySelector("#app"),toast=document.querySelector("#toast");
 const safe=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
@@ -9,6 +10,8 @@ let user=null,auth=null,authReady=false,authIssue="",authMode="signin",authMessa
 let page="explore",city="All cities",query="",partnerTab="inbox",detail=null,timer;
 const emptyLive=()=>({customer:{phase:"idle",rows:[]},owner:{phase:"idle",rows:[]}});
 let liveViews=emptyLive(),liveGeneration=0;
+const freshMarket=()=>({catalog:null,partner:null,services:{},selected:"",busy:false,message:"",error:"",draft:{}});
+let market=freshMarket();
 let key="glamspot_practice_guest_v1",state=load(key);
 function load(storageKey){try{const value=JSON.parse(localStorage.getItem(storageKey)||"null");if(value&&Array.isArray(value.bookings)&&Array.isArray(value.salons)&&Array.isArray(value.saved))return value;}catch{}return newState();}
 function persist(next){try{localStorage.setItem(key,JSON.stringify(next));state=next;}catch{throw Error("Could not save this practice record. Check browser storage settings.");}}
@@ -30,7 +33,7 @@ function searchResults(){const list=visibleResults();return list.length?list.map
 function explore(){
   const cities=["All cities",...new Set(visibleSalons(state).map(s=>s.city))];
   if(!cities.includes(city))city="All cities";
-  return '<section class="hero"><div class="hero-copy"><p class="eyebrow">GlamSpot · Beauty & wellness</p><h1>Find your next beauty appointment.</h1><p class="lead">Explore salons, choose your service and reserve a sample appointment in a few taps.</p></div><img class="hero-photo" src="./assets/salon.jpg" alt="Illustrative elegant beauty salon"></section>'+demoNote+
+  return '<section class="hero"><div class="hero-copy"><p class="eyebrow">GlamSpot · Beauty & wellness</p><h1>Find your next beauty appointment.</h1><p class="lead">Explore salons, choose your service and reserve a sample appointment in a few taps.</p></div><img class="hero-photo" src="./assets/salon.jpg" alt="Illustrative elegant beauty salon"></section><div class="actions"><button class="primary" data-nav="real">Browse real salons</button><button class="secondary" data-nav="live-partner">Register your salon</button></div>'+demoNote+
   '<div class="control"><div class="field"><label for="search">Find a salon or service</label><input id="search" type="search" placeholder="Hair, makeup, facial…" value="'+safe(query)+'"></div><div class="field"><label for="city">City</label><select id="city">'+cities.map(x=>'<option'+(x===city?' selected':'')+'>'+safe(x)+'</option>').join("")+'</select></div><button class="secondary" data-action="location">Use my location</button></div><div class="section-head"><h2>Explore salons</h2><span id="count" class="small">'+visibleResults().length+' demo listings</span></div><div id="results" class="grid">'+searchResults()+'</div>';
 }
 function detailPage(){
@@ -79,13 +82,56 @@ async function refreshLive(role){
 }
 function bookingsPage(){return '<h1>My bookings</h1>'+livePanel("customer")+demoNote+'<h2>Practice bookings</h2><p>Practice appointments are saved only in this browser for '+(user?.emailVerified?'your signed-in account.':'the guest session.')+'</p>'+(state.bookings.length?state.bookings.map(b=>bookingCard(b)).join(""):empty("No appointments yet","Choose a demo salon to test booking.",'<button class="primary" data-nav="explore">Explore salons</button>'))+'<button class="secondary full" data-nav="partner">Open salon test desk</button>';}
 function savedPage(){const saved=visibleSalons(state).filter(s=>state.saved.includes(s.id));return '<h1>Saved salons</h1>'+demoNote+(saved.length?'<div class="grid">'+saved.map(salonCard).join("")+'</div>':empty("No saved salons","Tap the heart on a salon to save it.",'<button class="primary" data-nav="explore">Explore salons</button>'));}
+function marketFeedback(){
+  return market.error?'<p role="alert">'+safe(market.error)+'</p>':market.message?'<p role="status">'+safe(market.message)+'</p>':"";
+}
+function marketGate(title){
+  return '<h1>'+title+'</h1><div class="panel"><p>Sign in and verify your email to continue.</p><button class="primary" data-nav="account">Sign in</button></div>';
+}
+function realPage(){
+  if(!user?.emailVerified)return marketGate("Real salons");
+  const selected=market.catalog?.find(s=>s.id===market.selected);
+  const button='<button class="secondary" data-action="market-catalog" '+(market.busy?"disabled":"")+'>Refresh approved salons</button>';
+  const list=market.catalog===null?'<p>Load approved listings from Firebase.</p>':!market.catalog.length?'<p>No approved salons have been published yet.</p>':market.catalog.map(s=>'<article class="panel"><h3>'+safe(s.name)+'</h3><p>'+safe(s.city)+(s.address?" · "+safe(s.address):"")+'</p><p>'+safe(s.category)+'</p><button class="primary" data-action="market-services" data-id="'+safe(s.id)+'" '+(market.busy?"disabled":"")+'>View services</button></article>').join("");
+  const details=selected?'<section class="panel"><h2>'+safe(selected.name)+'</h2>'+((market.services[selected.id]||[]).map(s=>'<div class="service"><span><strong>'+safe(s.title)+'</strong><span class="small">'+safe(s.duration||"")+' min</span></span><strong>'+money(s.price)+'</strong></div>').join("")||'<p>No published services found.</p>')+(/^\+[1-9]\d{7,14}$/.test(selected.phone)?'<a class="secondary" href="https://wa.me/'+selected.phone.slice(1)+'" target="_blank" rel="noopener noreferrer">WhatsApp salon</a>':'')+'<p class="small">Live appointment creation is not yet enabled. Demo booking remains available.</p></section>':"";
+  return '<h1>Real salons</h1><p>Administratively approved businesses, separate from demo salons.</p><div class="actions">'+button+'<button class="secondary" data-nav="live-partner">Register salon</button></div>'+marketFeedback()+details+list;
+}
+function livePartnerPage(){
+  if(!user?.emailVerified)return marketGate("Register your salon");
+  const a=market.partner,p=a?.profile,d=market.draft;
+  const statusButton='<button class="secondary" data-action="market-partner" '+(market.busy?"disabled":"")+'>Check application status</button>';
+  let body='<p>Check your account before submitting a real application.</p>';
+  if(a?.approved)body='<div class="notice">Your owner account has been approved. The administrator will publish your curated salon listing.</div>';
+  else if(a?.application)body='<div class="notice"><strong>'+safe(statusLabel(a.application.status))+'</strong><br>'+safe(a.application.salonName||"Salon partner application")+'</div><p>Approval is managed by the administrator. No real privileges are granted automatically.</p>';
+  else if(a)body='<form id="partner-application" class="stack"><div class="field"><label for="p-name">Your name</label><input id="p-name" name="displayName" value="'+safe(p?.displayName||d.displayName||"")+'" '+(p?"readonly":"")+' required minlength="2" maxlength="100"></div><div class="field"><label for="p-phone">Private contact number (+92...)</label><input id="p-phone" name="phoneNumber" type="tel" value="'+safe(p?.phoneNumber||d.phoneNumber||"")+'" '+(p?"readonly":"")+' required maxlength="16"></div><div class="field"><label for="p-salon">Salon name</label><input id="p-salon" name="salonName" value="'+safe(d.salonName||"")+'" required minlength="2" maxlength="100"></div><div class="field"><label for="p-city">City</label><input id="p-city" name="city" value="'+safe(d.city||"")+'" required minlength="2" maxlength="60"></div><div class="field"><label for="p-service">Primary service</label><input id="p-service" name="serviceName" value="'+safe(d.serviceName||"")+'" required minlength="2" maxlength="100"></div><div class="field"><label for="p-price">Starting price (PKR)</label><input id="p-price" name="price" type="number" min="1" max="100000" value="'+safe(d.price||"")+'" required></div><p class="small">Your contact and application are private to your account and the administrator. Your application will not automatically be published.</p><button class="primary full" '+(market.busy?"disabled":"")+'>Submit real salon application</button></form>';
+  return '<button class="back" data-nav="explore">‹ Back to explore</button><h1>Register your salon</h1><section class="panel"><p>Apply to become an approved GlamSpot salon owner.</p>'+statusButton+marketFeedback()+body+'</section>';
+}
+async function marketAction(operation,...args){
+  if(!auth||!user?.emailVerified||market.busy)return;
+  const generation=liveGeneration,uid=user.uid;
+  if(operation==="applyPartner")market.draft=args[0];market.busy=true;market.error="";market.message="Working…";render();
+  try{
+    const result=await auth[operation](...args);
+    if(generation!==liveGeneration||user?.uid!==uid)return;
+    if(operation==="approvedSalons"){market.catalog=result;market.selected="";market.services={};}
+    if(operation==="approvedServices"){market.selected=args[0];market.services[args[0]]=result;}
+    if(operation==="partnerStatus")market.partner=result;
+    if(operation==="applyPartner"){
+      const partner=await auth.partnerStatus();
+      if(generation!==liveGeneration||user?.uid!==uid)return;
+      market.partner=partner;market.draft={};
+      market.message=result.created?"Salon application submitted for administrator review.":"An application already exists.";
+    }else market.message="";
+  }catch(error){if(generation===liveGeneration&&user?.uid===uid){market.error=partnerError(error);market.message="";}}
+  finally{if(generation===liveGeneration&&user?.uid===uid){market.busy=false;if(["real","live-partner"].includes(page))render();}}
+}
 function partnerPage(){
   const tabs='<div class="chips"><button class="chip '+(partnerTab==="inbox"?"selected":"")+'" data-action="partner-tab" data-id="inbox">Salon test desk</button><button class="chip '+(partnerTab==="registration"?"selected":"")+'" data-action="partner-tab" data-id="registration">New salon test</button></div>';
   let body="";
   if(partnerTab==="inbox")body='<p>Simulate the salon owner receiving, accepting, rejecting and completing a customer appointment. No real partner privileges are granted.</p>'+(state.bookings.length?state.bookings.map(b=>bookingCard(b,true)).join(""):empty("No booking requests","Create a customer demo booking first.",'<button class="primary" data-nav="explore">Explore salons</button>'));
   else body='<div class="panel"><h3>Register a fictional salon</h3><form id="salon-form" class="stack"><div class="field"><label for="salon-name">Fictional salon name</label><input id="salon-name" name="name" required minlength="2" maxlength="60"></div><div class="field"><label for="salon-city">Sample city</label><input id="salon-city" name="city" value="Hyderabad" required minlength="2" maxlength="40"></div><div class="field"><label for="salon-service">Sample service</label><input id="salon-service" name="service" required minlength="2" maxlength="60"></div><div class="field"><label for="salon-price">Sample price (PKR)</label><input id="salon-price" name="price" type="number" min="1" max="100000" required></div><button class="primary full">Submit test salon</button></form></div><h2>Simulated approval desk</h2>'+
   state.salons.map(s=>'<article class="panel"><div class="booking"><div><h3>'+safe(s.name)+' (Test)</h3><p>'+safe(s.city)+' · '+safe(s.services[0].title)+'</p></div>'+status(s.status)+'</div><div class="actions">'+(s.status==="PENDING"?'<button class="primary" data-action="salon-decision" data-id="'+safe(s.id)+'" data-next="APPROVED">Simulate approval</button><button class="danger" data-action="salon-decision" data-id="'+safe(s.id)+'" data-next="REJECTED">Reject</button>':s.status==="APPROVED"?'<button class="primary" data-action="open" data-id="'+safe(s.id)+'">Book demo salon</button>':'')+'</div></article>').join("");
-  return '<h1>Salon test area</h1>'+livePanel("owner")+demoNote+tabs+body;
+  return '<h1>Salon test area</h1><button class="primary" data-nav="live-partner">Register a real salon</button>'+livePanel("owner")+demoNote+tabs+body;
 }
 function accountPage(){
   const install='<div class="install"><h3>Install on iPhone</h3><p>Open the hosted app in Safari, tap Share, then Add to Home Screen. Open as Web App if available.</p><p class="small">Your browser or password manager can remember sign-in credentials; GlamSpot does not save passwords in its practice data.</p></div>';
@@ -101,10 +147,10 @@ function accountPage(){
 function render(){
   document.querySelector("#account-link").textContent=user?.emailVerified?"My account":"Sign in";
   document.querySelectorAll(".bottom button").forEach(b=>{const active=b.dataset.nav===(page==="detail"?"explore":page);b.classList.toggle("active",active);if(active)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");});
-  app.innerHTML=({explore,detail:detailPage,bookings:bookingsPage,saved:savedPage,partner:partnerPage,account:accountPage}[page]||explore)();
+  app.innerHTML=({explore,detail:detailPage,bookings:bookingsPage,saved:savedPage,partner:partnerPage,account:accountPage,real:realPage,"live-partner":livePartnerPage}[page]||explore)();
 }
 async function authAction(fn,success){if(!auth||authBusy)return;authBusy=true;authMessage="Working…";render();try{await fn();authMessage=success||"";}catch(e){authMessage=authError(e);}finally{authBusy=false;render();}}
-function accountChanged(next){liveViews=emptyLive();liveGeneration++;user=next;const nextKey=next?.emailVerified?"glamspot_practice_uid_"+next.uid+"_v1":"glamspot_practice_guest_v1";if(nextKey!==key){key=nextKey;state=load(key);detail=null;if(page==="detail")page="explore";}render();}
+function accountChanged(next){liveViews=emptyLive();market=freshMarket();liveGeneration++;user=next;const nextKey=next?.emailVerified?"glamspot_practice_uid_"+next.uid+"_v1":"glamspot_practice_guest_v1";if(nextKey!==key){key=nextKey;state=load(key);detail=null;if(page==="detail")page="explore";}render();}
 function locate(){
   if(!navigator.geolocation){notify("Location unavailable. Select a city manually.");return;}
   notify("Checking approximate city…");
@@ -121,6 +167,9 @@ document.addEventListener("click",event=>{
   if(b.dataset.nav){go(b.dataset.nav);return;}
   const {action,id,next,rating}=b.dataset;
   switch(action){
+    case "market-catalog":marketAction("approvedSalons");break;
+    case "market-services":marketAction("approvedServices",id);break;
+    case "market-partner":marketAction("partnerStatus");break;
     case "live-refresh":refreshLive(id);break;
     case "open":openSalon(id);break;
     case "save":change(()=>toggleSaved(state,id));break;
@@ -146,6 +195,7 @@ document.addEventListener("click",event=>{
 document.addEventListener("input",e=>{if(e.target.id==="search"){query=e.target.value;document.querySelector("#results").innerHTML=searchResults();document.querySelector("#count").textContent=visibleResults().length+" demo listings";}});
 document.addEventListener("change",e=>{if(e.target.id==="city"){city=e.target.value;render();}});
 document.addEventListener("submit",e=>{
+  if(e.target.id==="partner-application"){e.preventDefault();marketAction("applyPartner",Object.fromEntries(new FormData(e.target)));}
   if(e.target.id==="salon-form"){e.preventDefault();const v=Object.fromEntries(new FormData(e.target));change(()=>submitSalon(state,v),"Practice salon submitted for approval.");}
   if(e.target.id==="auth-form"){e.preventDefault();const data=new FormData(e.target),email=String(data.get("email")).trim(),password=String(data.get("password")||"");
     if(authMode==="reset")authAction(()=>auth.reset(email),"If the account exists, password reset instructions have been requested.");
